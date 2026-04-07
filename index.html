@@ -1,0 +1,193 @@
+import { useState, useMemo, useCallback } from "react";
+
+// Tasarım Tokenları (Modern Dark Mode)
+const T = {
+  bg1: "#0a0a0c", bg2: "#141417", border: "#2d2d33",
+  accent: "#00f2ff", text: "#e2e2e7", textSecondary: "#a1a1aa",
+  danger: "#ff4d4d", success: "#00e676"
+};
+
+export default function GPONDigitalTwin() {
+  const [page, setPage] = useState("dashboard");
+  const [topology, setTopology] = useState({ olts: [], onts: [], stats: { totalOnts: 0, totalOlts: 0 } });
+  const [isProcessing, setIsProcessing] = useState(false);
+
+  // --- EXCEL / CSV İŞLEME MANTIK (200.000+ Kayıt Kapasiteli) ---
+  const handleFileUpload = (e) => {
+    const file = e.target.files[0];
+    if (!file) return;
+
+    setIsProcessing(true);
+    const reader = new FileReader();
+
+    reader.onload = (event) => {
+      const text = event.target.result;
+      const lines = text.split(/\r?\n/);
+      const headers = lines[0].split(",");
+
+      const oltMap = new Map();
+      const allOnts = [];
+
+      // Performans için klasik loop (200k satır için en hızlı yöntem)
+      for (let i = 1; i < lines.length; i++) {
+        if (!lines[i]) continue;
+        const col = lines[i].split(",");
+        
+        // CSV Sütun Eşleşmeleri: 
+        // 0: Olt Adi, 1: Port No, 2: Seri No, 4: Model, 5: Marka, 6: Hizmet No
+        const oltName = col[0];
+        const portNo  = col[1];
+        const serial  = col[2];
+        const model   = col[4];
+        const brand   = col[5];
+        const service = col[6];
+
+        if (!oltName) continue;
+
+        // OLT Grubu Oluştur veya Getir
+        if (!oltMap.has(oltName)) {
+          oltMap.set(oltName, { 
+            id: `olt-${oltName}`, 
+            name: oltName, 
+            ports: new Set(), 
+            ontCount: 0 
+          });
+        }
+        
+        const targetOlt = oltMap.get(oltName);
+        targetOlt.ports.add(portNo);
+        targetOlt.ontCount++;
+
+        // ONT Nesnesi
+        allOnts.push({
+          id: serial,
+          sn: serial,
+          model: model || "Unknown",
+          brand: brand || "Unknown",
+          service: service,
+          olt: oltName,
+          port: portNo,
+          status: "ACTIVE"
+        });
+      }
+
+      setTopology({
+        olts: Array.from(oltMap.values()),
+        onts: allOnts,
+        stats: {
+          totalOnts: allOnts.length,
+          totalOlts: oltMap.size
+        }
+      });
+      setIsProcessing(false);
+      alert(`${allOnts.length} ONT ve ${oltMap.size} OLT başarıyla yüklendi.`);
+    };
+
+    reader.readAsText(file);
+  };
+
+  return (
+    <div style={{ backgroundColor: T.bg1, color: T.text, minHeight: "100vh", display: "flex", flexDirection: "column", fontFamily: "Inter, sans-serif" }}>
+      
+      {/* HEADER */}
+      <header style={{ padding: "15px 25px", borderBottom: `1px solid ${T.border}`, display: "flex", justifyContent: "space-between", alignItems: "center", background: T.bg2 }}>
+        <h2 style={{ color: T.accent, margin: 0 }}>GPON DT <span style={{fontSize: 12, color: T.textSecondary}}>v2.0 - Excel Parser</span></h2>
+        
+        <div style={{ display: "flex", gap: "20px", alignItems: "center" }}>
+           <input 
+            type="file" 
+            accept=".csv" 
+            onChange={handleFileUpload} 
+            id="excel-upload" 
+            style={{ display: "none" }} 
+          />
+          <label htmlFor="excel-upload" style={{ 
+            background: T.accent, color: "#000", padding: "8px 16px", borderRadius: "4px", cursor: "pointer", fontWeight: "bold" 
+          }}>
+            {isProcessing ? "İşleniyor..." : "CSV Yükle (200k+)"}
+          </label>
+        </div>
+      </header>
+
+      <div style={{ display: "flex", flex: 1 }}>
+        {/* SIDEBAR */}
+        <nav style={{ width: "240px", borderRight: `1px solid ${T.border}`, padding: "20px", background: T.bg2 }}>
+          <div onClick={() => setPage("dashboard")} style={navStyle(page === "dashboard")}>Dashboard</div>
+          <div onClick={() => setPage("onts")} style={navStyle(page === "onts")}>ONT Listesi ({topology.stats.totalOnts})</div>
+          <div onClick={() => setPage("olts")} style={navStyle(page === "olts")}>OLT Yapısı ({topology.stats.totalOlts})</div>
+        </nav>
+
+        {/* MAIN CONTENT */}
+        <main style={{ flex: 1, padding: "25px", overflowY: "auto" }}>
+          {topology.onts.length === 0 && !isProcessing && (
+            <div style={{ textAlign: "center", marginTop: "100px", color: T.textSecondary }}>
+              <h3>Henüz veri yüklenmedi.</h3>
+              <p>Lütfen sağ üstten CSV dosyanızı seçin.</p>
+            </div>
+          )}
+
+          {page === "dashboard" && (
+            <div style={{ display: "grid", gridTemplateColumns: "repeat(3, 1fr)", gap: "20px" }}>
+              <Card title="Toplam ONT" value={topology.stats.totalOnts} color={T.accent} />
+              <Card title="Aktif OLT" value={topology.stats.totalOlts} color={T.success} />
+              <Card title="Sistem Durumu" value="Stabil" color={T.success} />
+            </div>
+          )}
+
+          {page === "onts" && (
+            <div style={{ background: T.bg2, borderRadius: "8px", overflow: "hidden" }}>
+              <table style={{ width: "100%", borderCollapse: "collapse", fontSize: "13px" }}>
+                <thead>
+                  <tr style={{ background: "#1c1c21", textAlign: "left" }}>
+                    <th style={thStyle}>Seri No</th>
+                    <th style={thStyle}>Marka</th>
+                    <th style={thStyle}>Model</th>
+                    <th style={thStyle}>OLT</th>
+                    <th style={thStyle}>Port</th>
+                    <th style={thStyle}>Hizmet No</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {/* Önemli: 200k satırı doğrudan render etmek yerine ilk 1000'ini gösteriyoruz (Performans için) */}
+                  {topology.onts.slice(0, 1000).map((ont) => (
+                    <tr key={ont.id} style={{ borderBottom: `1px solid ${T.border}` }}>
+                      <td style={tdStyle}>{ont.sn}</td>
+                      <td style={tdStyle}>{ont.brand}</td>
+                      <td style={tdStyle}>{ont.model}</td>
+                      <td style={tdStyle}>{ont.olt}</td>
+                      <td style={tdStyle}>{ont.port}</td>
+                      <td style={tdStyle}>{ont.service}</td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+              {topology.onts.length > 1000 && (
+                <div style={{padding: "15px", textAlign: "center", color: T.textSecondary}}>
+                  ... ve {topology.onts.length - 1000} kayıt daha (Performans için liste sınırlandı)
+                </div>
+              )}
+            </div>
+          )}
+        </main>
+      </div>
+    </div>
+  );
+}
+
+// Yardımcı Bileşenler ve Stiller
+const navStyle = (active) => ({
+  padding: "12px", borderRadius: "6px", cursor: "pointer", marginBottom: "8px",
+  background: active ? "#252529" : "transparent",
+  color: active ? T.accent : T.textSecondary,
+  fontWeight: active ? "bold" : "normal"
+});
+
+const Card = ({ title, value, color }) => (
+  <div style={{ background: T.bg2, padding: "20px", borderRadius: "10px", borderLeft: `4px solid ${color}` }}>
+    <div style={{ fontSize: "14px", color: T.textSecondary }}>{title}</div>
+    <div style={{ fontSize: "28px", fontWeight: "bold", marginTop: "10px" }}>{value.toLocaleString()}</div>
+  </div>
+);
+
+const thStyle = { padding: "12px", borderBottom: `1px solid ${T.border}` };
+const tdStyle = { padding: "10px", color: T.textSecondary };
